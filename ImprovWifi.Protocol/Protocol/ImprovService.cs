@@ -4,31 +4,91 @@ using ImprovWifi.Protocol.Events;
 
 namespace ImprovWifi.Protocol;
 
+/// <summary>
+/// 表示 Improv 协议的核心服务实现。
+/// Represents the core service implementation for the Improv protocol.
+/// </summary>
 public sealed class ImprovService
 {
     private string _redirectUrl = string.Empty;
     private byte[] _rpcResultPayload = Array.Empty<byte>();
 
+    /// <summary>
+    /// 初始化 <see cref="ImprovService"/> 的新实例。
+    /// Initializes a new instance of the <see cref="ImprovService"/> class.
+    /// </summary>
     public ImprovService()
     {
         CurrentState = ImprovState.AuthorizationRequired;
         ErrorState = ImprovError.NoError;
     }
 
+    /// <summary>
+    /// 在收到设备识别请求时触发。
+    /// Occurs when an identify request is received.
+    /// </summary>
     public event EventHandler? IdentifyRequested;
+
+    /// <summary>
+    /// 在收到 Wi-Fi 配网请求时触发。
+    /// Occurs when Wi-Fi provisioning data is received.
+    /// </summary>
     public event EventHandler<ImprovProvisioningRequestedEventArgs>? ProvisioningRequested;
+
+    /// <summary>
+    /// 在 RPC 结果准备好时触发。
+    /// Occurs when the RPC result payload is ready.
+    /// </summary>
     public event EventHandler<ImprovRpcResultEventArgs>? RpcResultReady;
+
+    /// <summary>
+    /// 在当前状态发生变化时触发。
+    /// Occurs when the current state changes.
+    /// </summary>
     public event EventHandler<ImprovCharacteristicChangedEventArgs>? CurrentStateChanged;
+
+    /// <summary>
+    /// 在错误状态发生变化时触发。
+    /// Occurs when the error state changes.
+    /// </summary>
     public event EventHandler<ImprovCharacteristicChangedEventArgs>? ErrorStateChanged;
 
+    /// <summary>
+    /// 获取当前配网状态。
+    /// Gets the current provisioning state.
+    /// </summary>
     public ImprovState CurrentState { get; private set; }
 
+    /// <summary>
+    /// 获取当前错误状态。
+    /// Gets the current error state.
+    /// </summary>
     public ImprovError ErrorState { get; private set; }
 
+    /// <summary>
+    /// 获取当前保存的跳转 URL。
+    /// Gets the currently stored redirect URL.
+    /// </summary>
     public string RedirectUrl => _redirectUrl;
 
+    /// <summary>
+    /// 获取 RPC 结果负载的副本。
+    /// Gets a copy of the RPC result payload.
+    /// </summary>
+    /// <returns>
+    /// RPC 结果负载副本。
+    /// A copy of the RPC result payload.
+    /// </returns>
     public byte[] GetRpcResultPayload() => (byte[])_rpcResultPayload.Clone();
 
+    /// <summary>
+    /// 设置授权状态。
+    /// Sets the authorization state.
+    /// </summary>
+    /// <param name="authorized">
+    /// 是否已授权。
+    /// Indicates whether the device is authorized.
+    /// </param>
     public void Authorize(bool authorized)
     {
         if (authorized)
@@ -47,6 +107,10 @@ public sealed class ImprovService
         }
     }
 
+    /// <summary>
+    /// 重置协议服务状态。
+    /// Resets the protocol service state.
+    /// </summary>
     public void Reset()
     {
         _redirectUrl = string.Empty;
@@ -55,12 +119,44 @@ public sealed class ImprovService
         SetErrorState(ImprovError.NoError);
     }
 
+    /// <summary>
+    /// 获取当前状态特征负载。
+    /// Gets the payload for the current state characteristic.
+    /// </summary>
+    /// <returns>
+    /// 当前状态特征负载。
+    /// The payload for the current state characteristic.
+    /// </returns>
     public byte[] GetCurrentStatePayload() => new[] { (byte)CurrentState };
 
+    /// <summary>
+    /// 获取错误状态特征负载。
+    /// Gets the payload for the error state characteristic.
+    /// </summary>
+    /// <returns>
+    /// 错误状态特征负载。
+    /// The payload for the error state characteristic.
+    /// </returns>
     public byte[] GetErrorStatePayload() => new[] { (byte)ErrorState };
 
+    /// <summary>
+    /// 获取能力值特征负载。
+    /// Gets the payload for the capabilities characteristic.
+    /// </summary>
+    /// <returns>
+    /// 能力值特征负载。
+    /// The payload for the capabilities characteristic.
+    /// </returns>
     public byte[] GetCapabilitiesPayload() => new[] { ImprovProtocol.CapabilityAuthorize };
 
+    /// <summary>
+    /// 处理 RPC 命令数据包。
+    /// Processes an RPC command packet.
+    /// </summary>
+    /// <param name="packet">
+    /// RPC 命令数据包。
+    /// The RPC command packet.
+    /// </param>
     public void ProcessRpcCommand(byte[] packet)
     {
         if (packet is null)
@@ -71,6 +167,14 @@ public sealed class ImprovService
         ProcessRpcCommand(packet.AsSpan());
     }
 
+    /// <summary>
+    /// 处理 RPC 命令数据包。
+    /// Processes an RPC command packet.
+    /// </summary>
+    /// <param name="packet">
+    /// RPC 命令数据包。
+    /// The RPC command packet.
+    /// </param>
     public void ProcessRpcCommand(ReadOnlySpan<byte> packet)
     {
         if (!TryValidatePacket(packet, out var command, out var payload))
@@ -96,6 +200,18 @@ public sealed class ImprovService
         }
     }
 
+    /// <summary>
+    /// 完成配网并生成 RPC 结果负载。
+    /// Completes provisioning and builds the RPC result payload.
+    /// </summary>
+    /// <param name="url">
+    /// 配网成功后返回的 URL。
+    /// The URL returned after provisioning succeeds.
+    /// </param>
+    /// <returns>
+    /// RPC 结果负载。
+    /// The RPC result payload.
+    /// </returns>
     public byte[] CompleteProvisioning(string url)
     {
         if (url is null)
@@ -113,6 +229,14 @@ public sealed class ImprovService
         return payload;
     }
 
+    /// <summary>
+    /// 标记配网失败。
+    /// Marks provisioning as failed.
+    /// </summary>
+    /// <param name="error">
+    /// 失败时的错误状态。
+    /// The error state to apply when provisioning fails.
+    /// </param>
     public void FailProvisioning(ImprovError error = ImprovError.UnableToConnect)
     {
         _redirectUrl = string.Empty;
@@ -121,6 +245,18 @@ public sealed class ImprovService
         SetCurrentState(ImprovState.Authorized);
     }
 
+    /// <summary>
+    /// 构建 RPC 结果负载。
+    /// Builds the RPC result payload.
+    /// </summary>
+    /// <param name="url">
+    /// 配网成功后返回的 URL。
+    /// The URL returned after provisioning succeeds.
+    /// </param>
+    /// <returns>
+    /// 编码后的 RPC 结果负载。
+    /// The encoded RPC result payload.
+    /// </returns>
     public static byte[] BuildRpcResultPayload(string url)
     {
         if (url is null)

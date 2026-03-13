@@ -7,6 +7,10 @@ using Linux.Bluetooth.GattServer;
 
 namespace ImprovWifi.Transport.Linux;
 
+/// <summary>
+/// Linux 平台的 Improv BLE 宿主实现。
+/// Represents the Linux BLE host implementation for Improv.
+/// </summary>
 public sealed class LinuxImprovServer : ImprovTransportServer
 {
     private static readonly string[] ReadFlags = ["read"];
@@ -28,6 +32,14 @@ public sealed class LinuxImprovServer : ImprovTransportServer
     private GattCharacteristicServer? _rpcResultCharacteristic;
     private GattService? _service;
 
+    /// <summary>
+    /// 初始化 <see cref="LinuxImprovServer"/> 的新实例。
+    /// Initializes a new instance of the <see cref="LinuxImprovServer"/> class.
+    /// </summary>
+    /// <param name="options">
+    /// Linux 宿主配置。
+    /// The Linux host options.
+    /// </param>
     public LinuxImprovServer(LinuxImprovServerOptions options)
         : base(options)
     {
@@ -42,8 +54,16 @@ public sealed class LinuxImprovServer : ImprovTransportServer
         Service.RpcResultReady += OnRpcResultReady;
     }
 
+    /// <summary>
+    /// 获取 Linux 宿主配置。
+    /// Gets the Linux host options.
+    /// </summary>
     public LinuxImprovServerOptions LinuxOptions { get; }
 
+    /// <summary>
+    /// 启动 Linux BLE 宿主并开始广播。
+    /// Starts the Linux BLE host and begins advertising.
+    /// </summary>
     public override void Start()
     {
         EnsureGattServerInitializedAsync().GetAwaiter().GetResult();
@@ -52,6 +72,10 @@ public sealed class LinuxImprovServer : ImprovTransportServer
         ApplyStateToCharacteristicsAsync().GetAwaiter().GetResult();
     }
 
+    /// <summary>
+    /// 停止 Linux BLE 宿主并结束广播。
+    /// Stops the Linux BLE host and ends advertising.
+    /// </summary>
     public override void Stop()
     {
         StopCoreAsync().GetAwaiter().GetResult();

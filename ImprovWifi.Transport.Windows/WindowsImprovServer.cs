@@ -10,6 +10,10 @@ using Windows.Storage.Streams;
 
 namespace ImprovWifi.Transport.Windows;
 
+/// <summary>
+/// Windows 平台的 Improv BLE 宿主实现。
+/// Represents the Windows BLE host implementation for Improv.
+/// </summary>
 public sealed class WindowsImprovServer : ImprovTransportServer
 {
     private readonly SemaphoreSlim _initializationLock = new(1, 1);
@@ -24,6 +28,14 @@ public sealed class WindowsImprovServer : ImprovTransportServer
     private GattLocalCharacteristic? _rpcResultCharacteristic;
     private GattServiceProvider? _serviceProvider;
 
+    /// <summary>
+    /// 初始化 <see cref="WindowsImprovServer"/> 的新实例。
+    /// Initializes a new instance of the <see cref="WindowsImprovServer"/> class.
+    /// </summary>
+    /// <param name="options">
+    /// Windows 宿主配置。
+    /// The Windows host options.
+    /// </param>
     public WindowsImprovServer(WindowsImprovServerOptions options)
         : base(options)
     {
@@ -38,8 +50,16 @@ public sealed class WindowsImprovServer : ImprovTransportServer
         Service.RpcResultReady += OnRpcResultReady;
     }
 
+    /// <summary>
+    /// 获取 Windows 宿主配置。
+    /// Gets the Windows host options.
+    /// </summary>
     public WindowsImprovServerOptions WindowsOptions { get; }
 
+    /// <summary>
+    /// 启动 Windows BLE 宿主并开始广播。
+    /// Starts the Windows BLE host and begins advertising.
+    /// </summary>
     public override void Start()
     {
         EnsureGattServerInitializedAsync().GetAwaiter().GetResult();
@@ -52,6 +72,10 @@ public sealed class WindowsImprovServer : ImprovTransportServer
         });
     }
 
+    /// <summary>
+    /// 停止 Windows BLE 宿主并结束广播。
+    /// Stops the Windows BLE host and ends advertising.
+    /// </summary>
     public override void Stop()
     {
         _serviceProvider?.StopAdvertising();

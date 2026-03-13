@@ -3,8 +3,28 @@ using System.Text;
 
 namespace ImprovWifi.Protocol;
 
+/// <summary>
+/// 提供 Improv 数据包的编解码功能。
+/// Provides encoding and decoding helpers for Improv packets.
+/// </summary>
 public static class ImprovPacketCodec
 {
+    /// <summary>
+    /// 构建发送 Wi-Fi 配置的 RPC 命令数据包。
+    /// Builds an RPC command packet that sends Wi-Fi credentials.
+    /// </summary>
+    /// <param name="ssid">
+    /// Wi-Fi 的 SSID。
+    /// The Wi-Fi SSID.
+    /// </param>
+    /// <param name="password">
+    /// Wi-Fi 的密码。
+    /// The Wi-Fi password.
+    /// </param>
+    /// <returns>
+    /// 编码后的 RPC 命令数据包。
+    /// The encoded RPC command packet.
+    /// </returns>
     public static byte[] BuildWifiSettingsCommand(string ssid, string password)
     {
         if (ssid is null)
@@ -43,6 +63,22 @@ public static class ImprovPacketCodec
         return packet;
     }
 
+    /// <summary>
+    /// 尝试从 RPC 结果负载中解析跳转 URL。
+    /// Tries to parse the redirect URL from an RPC result payload.
+    /// </summary>
+    /// <param name="payload">
+    /// RPC 结果负载。
+    /// The RPC result payload.
+    /// </param>
+    /// <param name="url">
+    /// 解析出的跳转 URL。
+    /// The parsed redirect URL.
+    /// </param>
+    /// <returns>
+    /// 如果解析成功则返回 <see langword="true"/>。
+    /// Returns <see langword="true"/> when parsing succeeds.
+    /// </returns>
     public static bool TryDecodeRpcResult(ReadOnlySpan<byte> payload, out string url)
     {
         url = string.Empty;
