@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFrameworks>net8.0-windows10.0.19041.0;net10.0-windows10.0.19041.0</TargetFrameworks>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <GeneratePackageOnBuild>true</GeneratePackageOnBuild>
+    <Version>1.0.0</Version>
+    <Authors>SangSQ(桑世强)</Authors>
+    <Description>Windows BLE GATT transport for Sang.ImprovWifi, providing an Improv Wi-Fi peripheral implementation based on Windows Bluetooth APIs.</Description>
+	<PackageIcon>ico.png</PackageIcon>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageLicenseFile>LICENSE.txt</PackageLicenseFile>
+    <RepositoryUrl>https://github.com/sangyuxiaowu/Sang.ImprovWifi</RepositoryUrl>
+    <PackageProjectUrl>https://github.com/sangyuxiaowu/Sang.ImprovWifi</PackageProjectUrl>
+    <PackageTags>improv-wifi;ble;bluetooth;wifi;provisioning;iot;dotnet;windows;gatt</PackageTags>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <OutputType>Library</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\ImprovWifi.Protocol\ImprovWifi.Protocol.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+	<None Include="..\ico.png">
+		<Pack>True</Pack>
+		<PackagePath>\</PackagePath>
+	</None>
+    <None Include="..\README.md">
+      <Pack>true</Pack>
+      <PackagePath>\</PackagePath>
+    </None>
+    <None Include="..\LICENSE.txt">
+      <Pack>true</Pack>
+      <PackagePath>\</PackagePath>
+    </None>
+  </ItemGroup>
+</Project>
