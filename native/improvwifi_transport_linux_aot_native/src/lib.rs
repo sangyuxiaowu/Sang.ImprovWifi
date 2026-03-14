@@ -147,7 +147,7 @@ pub extern "C" fn improv_server_start(handle: *mut ImprovServerHandle) -> i32 {
 
     match BluezRuntime::start(&state.config) {
         Ok(runtime) => state.bluez = Some(runtime),
-        Err(_) => return -10,
+        Err(code) => return code,
     }
 
     state.started = true;
@@ -284,8 +284,8 @@ fn fire_rpc_result_ready(state: &ImprovServerHandle, payload: &[u8]) {
 }
 
 impl BluezRuntime {
-    fn start(config: &NativeConfig) -> Result<Self, ()> {
-        let connection = Connection::system().map_err(|_| ())?;
+    fn start(config: &NativeConfig) -> Result<Self, i32> {
+        let connection = Connection::system().map_err(|_| -10)?;
         let adapter_path = format!("/org/bluez/{}", sanitize_object_path_segment(&config.adapter_name, "hci0"));
         let advertisement_path = format!(
             "/org/sangyuxiaowu/improvwifi/{}/advertisement0",
@@ -295,7 +295,7 @@ impl BluezRuntime {
         {
             let adapter_proxy =
                 Proxy::new(&connection, "org.bluez", adapter_path.as_str(), "org.bluez.Adapter1")
-                    .map_err(|_| ())?;
+                    .map_err(|_| -11)?;
             let _ = adapter_proxy.set_property("Powered", &true);
             let _ = adapter_proxy.set_property("Discoverable", &config.discoverable);
             let _ = adapter_proxy.set_property("Alias", &config.device_name.as_str());
@@ -318,7 +318,7 @@ impl BluezRuntime {
         connection
             .object_server()
             .at(advertisement_path.as_str(), advertisement)
-            .map_err(|_| ())?;
+            .map_err(|_| -12)?;
 
         {
             let manager_proxy = Proxy::new(
@@ -327,12 +327,16 @@ impl BluezRuntime {
                 adapter_path.as_str(),
                 "org.bluez.LEAdvertisingManager1",
             )
-            .map_err(|_| ())?;
+            .map_err(|_| -13)?;
             let options: HashMap<String, OwnedValue> = HashMap::new();
-            let ad_path = ObjectPath::try_from(advertisement_path.as_str()).map_err(|_| ())?;
+            let ad_path = ObjectPath::try_from(advertisement_path.as_str()).map_err(|_| -14)?;
+
+            // Best effort: clear stale registration from previous unclean exits.
+            let _ = manager_proxy.call::<_, _, ()>("UnregisterAdvertisement", &(ad_path.clone(),));
+
             manager_proxy
                 .call::<_, _, ()>("RegisterAdvertisement", &(ad_path, options))
-                .map_err(|_| ())?;
+                .map_err(|_| -15)?;
         }
 
         Ok(Self {
