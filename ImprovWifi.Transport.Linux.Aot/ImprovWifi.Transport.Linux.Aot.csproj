@@ -1,0 +1,43 @@
+<Project Sdk="Microsoft.NET.Sdk">
+	<PropertyGroup>
+		<TargetFrameworks>net8.0;net10.0</TargetFrameworks>
+		<ImplicitUsings>enable</ImplicitUsings>
+		<Nullable>enable</Nullable>
+		<LangVersion>latest</LangVersion>
+		<GeneratePackageOnBuild>true</GeneratePackageOnBuild>
+		<Version>0.1.0-preview.1</Version>
+		<Authors>SangSQ(桑世强)</Authors>
+		<Description>Preview NativeAOT-oriented Linux BLE transport for Sang.ImprovWifi, intended for a future Rust-backed BlueZ host implementation.</Description>
+		<PackageIcon>ico.png</PackageIcon>
+		<PackageReadmeFile>README.md</PackageReadmeFile>
+		<PackageLicenseFile>LICENSE.txt</PackageLicenseFile>
+		<RepositoryUrl>https://github.com/sangyuxiaowu/Sang.ImprovWifi</RepositoryUrl>
+		<PackageProjectUrl>https://github.com/sangyuxiaowu/Sang.ImprovWifi</PackageProjectUrl>
+		<PackageTags>improv-wifi;ble;bluetooth;wifi;provisioning;iot;dotnet;linux;nativeaot;rust</PackageTags>
+		<GenerateDocumentationFile>true</GenerateDocumentationFile>
+		<OutputType>Library</OutputType>
+		<AssemblyName>ImprovWifi.Transport.Linux.Aot</AssemblyName>
+		<RootNamespace>ImprovWifi.Transport.Linux.Aot</RootNamespace>
+		<AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+	</PropertyGroup>
+
+	<ItemGroup>
+		<ProjectReference Include="..\ImprovWifi.Protocol\ImprovWifi.Protocol.csproj" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<None Include="..\ico.png">
+			<Pack>true</Pack>
+			<PackagePath>\</PackagePath>
+		</None>
+		<None Include="..\README.md">
+			<Pack>true</Pack>
+			<PackagePath>\</PackagePath>
+		</None>
+		<None Include="..\LICENSE.txt">
+			<Pack>true</Pack>
+			<PackagePath>\</PackagePath>
+		</None>
+		<None Include="runtimes\**\*" Pack="true" PackagePath="runtimes/%(RecursiveDir)%(Filename)%(Extension)" Condition="Exists('runtimes')" />
+	</ItemGroup>
+</Project>

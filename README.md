@@ -202,6 +202,36 @@ dotnet run --project ImprovWifi.Demo.Linux/ImprovWifi.Demo.Linux.csproj -f net8.
 
 如果 `WSL2` 只能看到 `bluetoothd`，但无法真正完成外围设备广播或 `GATT Server` 注册，请优先检查宿主机蓝牙透传能力和 `WSL2` 对蓝牙外设模式的支持情况。
 
+## Linux AOT + Rust Native
+
+仓库 `ImprovWifi.Transport.Linux.Aot` 与 `native/improvwifi_transport_linux_aot_native`：
+
+- `ImprovWifi.Transport.Linux.Aot`
+  - 对外仍是标准 `.NET` API
+  - 通过 `LibraryImport` 调用 `Rust` 动态库
+- `native/improvwifi_transport_linux_aot_native`
+  - `Rust` `cdylib`
+  - 导出稳定 `C ABI` 句柄接口
+
+当前导出函数：
+
+- `improv_server_create`
+- `improv_server_destroy`
+- `improv_server_set_callbacks`
+- `improv_server_start`
+- `improv_server_stop`
+- `improv_server_set_authorized`
+- `improv_server_complete_provisioning`
+- `improv_server_fail_provisioning`
+
+在 `WSL2` 中执行构建与拷贝：
+
+```bash
+bash ./native/improvwifi_transport_linux_aot_native/build-wsl.sh
+```
+
+该脚本会编译三个 Rust target，并把 `.so` 自动复制到 `ImprovWifi.Transport.Linux.Aot/runtimes/<rid>/native/`。
+
 ## Demo 默认行为
 
 `Windows` 和 `Linux` 的 `Demo` 当前都采用最小实现：
