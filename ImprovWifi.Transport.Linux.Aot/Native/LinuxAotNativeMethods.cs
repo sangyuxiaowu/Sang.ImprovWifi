@@ -34,6 +34,16 @@ internal static partial class LinuxAotNativeMethods
     [LibraryImport(LibraryName, EntryPoint = "improv_server_set_authorized")]
     internal static partial int SetAuthorized(IntPtr handle, [MarshalAs(UnmanagedType.I1)] bool authorized);
 
+    [LibraryImport(LibraryName, EntryPoint = "improv_server_set_config")]
+    internal static partial int SetConfig(
+        IntPtr handle,
+        byte[] adapterNameUtf8,
+        nuint adapterNameLength,
+        byte[] deviceNameUtf8,
+        nuint deviceNameLength,
+        [MarshalAs(UnmanagedType.I1)] bool discoverable,
+        [MarshalAs(UnmanagedType.I1)] bool includeTxPower);
+
     [LibraryImport(LibraryName, EntryPoint = "improv_server_complete_provisioning")]
     internal static partial int CompleteProvisioning(IntPtr handle, byte[] urlUtf8, nuint urlLength);
 

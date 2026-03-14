@@ -56,6 +56,19 @@ public sealed class LinuxAotImprovServer : ImprovTransportServer, IDisposable
             throw new InvalidOperationException("Unable to create native Linux Improv server handle.");
         }
 
+        var adapterNameBytes = Encoding.UTF8.GetBytes(AotOptions.AdapterName);
+        var deviceNameBytes = Encoding.UTF8.GetBytes(AotOptions.DeviceName);
+        ThrowIfNativeFailed(
+            LinuxAotNativeMethods.SetConfig(
+                _nativeHandle,
+                adapterNameBytes,
+                (nuint)adapterNameBytes.Length,
+                deviceNameBytes,
+                (nuint)deviceNameBytes.Length,
+                AotOptions.IsDiscoverable,
+                AotOptions.IncludeTxPower),
+            "Unable to configure native Linux Improv server.");
+
         _selfHandle = GCHandle.Alloc(this, GCHandleType.Normal);
         var callbackTable = new LinuxAotNativeMethods.CallbackTable
         {
