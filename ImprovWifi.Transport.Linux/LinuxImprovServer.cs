@@ -1,9 +1,11 @@
+using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using ImprovWifi.Protocol;
 using ImprovWifi.Protocol.Events;
 using ImprovWifi.Protocol.Transport;
-using Linux.Bluetooth;
-using Linux.Bluetooth.GattServer;
+using ImprovWifi.Transport.Linux.BlueZ;
+using Tmds.DBus;
 
 namespace ImprovWifi.Transport.Linux;
 
@@ -13,24 +15,29 @@ namespace ImprovWifi.Transport.Linux;
 /// </summary>
 public sealed class LinuxImprovServer : ImprovTransportServer
 {
+    private static readonly IDictionary<string, object> EmptyOptions = new Dictionary<string, object>();
     private static readonly string[] ReadFlags = ["read"];
     private static readonly string[] ReadNotifyFlags = ["read", "notify"];
     private static readonly string[] WriteFlags = ["write", "write-without-response"];
 
     private readonly SemaphoreSlim _initializationLock = new(1, 1);
-    private Advertisement? _advertisement;
-    private Adapter? _adapter;
+    private BlueZAdvertisement? _advertisement;
+    private ILEAdvertisingManager1? _advertisingManager;
+    private IAdapter1? _adapter;
     private byte[] _capabilitiesPayload;
+    private Connection? _connection;
     private byte[] _currentStatePayload;
     private byte[] _errorStatePayload;
-    private GattCharacteristicServer? _capabilitiesCharacteristic;
-    private GattCharacteristicServer? _currentStateCharacteristic;
-    private GattCharacteristicServer? _errorStateCharacteristic;
-    private GattServer? _gattServer;
-    private GattCharacteristicServer? _rpcCommandCharacteristic;
+    private BlueZGattApplication? _gattApplication;
+    private IGattManager1? _gattManager;
+    private BlueZGattCharacteristic? _capabilitiesCharacteristic;
+    private BlueZGattCharacteristic? _currentStateCharacteristic;
+    private BlueZGattCharacteristic? _errorStateCharacteristic;
+    private BlueZGattCharacteristic? _rpcCommandCharacteristic;
     private byte[] _rpcResultPayload;
-    private GattCharacteristicServer? _rpcResultCharacteristic;
-    private GattService? _service;
+    private BlueZGattCharacteristic? _rpcResultCharacteristic;
+    private List<IDBusObject>? _registeredObjects;
+    private BlueZGattService? _service;
 
     /// <summary>
     /// 初始化 <see cref="LinuxImprovServer"/> 的新实例。
@@ -84,7 +91,7 @@ public sealed class LinuxImprovServer : ImprovTransportServer
 
     private async Task EnsureGattServerInitializedAsync()
     {
-        if (_gattServer is not null)
+        if (_gattApplication is not null)
         {
             return;
         }
@@ -92,87 +99,120 @@ public sealed class LinuxImprovServer : ImprovTransportServer
         await _initializationLock.WaitAsync().ConfigureAwait(false);
         try
         {
-            if (_gattServer is not null)
+            if (_gattApplication is not null)
             {
                 return;
             }
 
-            _adapter = await BlueZManager.GetAdapterAsync(LinuxOptions.AdapterName, fullName: false).ConfigureAwait(false)
-                ?? throw new PlatformNotSupportedException($"Bluetooth adapter '{LinuxOptions.AdapterName}' was not found.");
+            _connection = new Connection(Address.System);
+            await _connection.ConnectAsync().ConfigureAwait(false);
+
+            var adapterPath = new ObjectPath($"/org/bluez/{LinuxOptions.AdapterName}");
+            _adapter = _connection.CreateProxy<IAdapter1>(BlueZNames.BlueZService, adapterPath);
+            _gattManager = _connection.CreateProxy<IGattManager1>(BlueZNames.BlueZService, adapterPath);
+            _advertisingManager = _connection.CreateProxy<ILEAdvertisingManager1>(BlueZNames.BlueZService, adapterPath);
 
             await _adapter.SetAsync("Powered", true).ConfigureAwait(false);
             await _adapter.SetAsync("Alias", LinuxOptions.DeviceName).ConfigureAwait(false);
             await _adapter.SetAsync("Discoverable", LinuxOptions.IsDiscoverable).ConfigureAwait(false);
             await _adapter.SetAsync("Pairable", LinuxOptions.IsPairable).ConfigureAwait(false);
 
-            _gattServer = new GattServer(_adapter);
-            await _gattServer.InitializeAsync().ConfigureAwait(false);
-            _gattServer.CreateGattApplication(null);
+            var baseObjectPath = BuildBaseObjectPath(LinuxOptions.AdapterName);
+            var applicationPath = new ObjectPath($"{baseObjectPath}/app");
+            var servicePath = new ObjectPath($"{applicationPath}/service0");
 
-            _service = _gattServer.CreateService(new GattService1Properties
+            _gattApplication = new BlueZGattApplication(applicationPath);
+
+            _service = new BlueZGattService(servicePath, new GattServiceProperties
             {
                 UUID = Options.ServiceUuid.ToString(),
                 Primary = true
             });
 
-            _currentStateCharacteristic = _service.AddCharacteristic(
-                new GattCharacteristic1Properties
+            _currentStateCharacteristic = new BlueZGattCharacteristic(
+                new ObjectPath($"{servicePath}/char0"),
+                new GattCharacteristicProperties
                 {
                     UUID = ImprovProtocol.CurrentStateCharacteristicUuid.ToString(),
+                    Service = servicePath,
                     Flags = ReadNotifyFlags,
                     Value = ClonePayload(_currentStatePayload)
-                },
-                []);
+                });
 
-            _errorStateCharacteristic = _service.AddCharacteristic(
-                new GattCharacteristic1Properties
+            _errorStateCharacteristic = new BlueZGattCharacteristic(
+                new ObjectPath($"{servicePath}/char1"),
+                new GattCharacteristicProperties
                 {
                     UUID = ImprovProtocol.ErrorStateCharacteristicUuid.ToString(),
+                    Service = servicePath,
                     Flags = ReadNotifyFlags,
                     Value = ClonePayload(_errorStatePayload)
-                },
-                []);
+                });
 
-            _rpcCommandCharacteristic = _service.AddCharacteristic(
-                new GattCharacteristic1Properties
+            _rpcCommandCharacteristic = new BlueZGattCharacteristic(
+                new ObjectPath($"{servicePath}/char2"),
+                new GattCharacteristicProperties
                 {
                     UUID = ImprovProtocol.RpcCommandCharacteristicUuid.ToString(),
+                    Service = servicePath,
                     Flags = WriteFlags,
                     Value = Array.Empty<byte>()
-                },
-                []);
-            _rpcCommandCharacteristic.WriteValueEvent += OnRpcCommandWriteAsync;
+                });
+            _rpcCommandCharacteristic.WriteRequested += OnRpcCommandWriteAsync;
 
-            _rpcResultCharacteristic = _service.AddCharacteristic(
-                new GattCharacteristic1Properties
+            _rpcResultCharacteristic = new BlueZGattCharacteristic(
+                new ObjectPath($"{servicePath}/char3"),
+                new GattCharacteristicProperties
                 {
                     UUID = ImprovProtocol.RpcResultCharacteristicUuid.ToString(),
+                    Service = servicePath,
                     Flags = ReadNotifyFlags,
                     Value = ClonePayload(_rpcResultPayload)
-                },
-                []);
+                });
 
-            _capabilitiesCharacteristic = _service.AddCharacteristic(
-                new GattCharacteristic1Properties
+            _capabilitiesCharacteristic = new BlueZGattCharacteristic(
+                new ObjectPath($"{servicePath}/char4"),
+                new GattCharacteristicProperties
                 {
                     UUID = ImprovProtocol.CapabilitiesCharacteristicUuid.ToString(),
+                    Service = servicePath,
                     Flags = ReadFlags,
                     Value = ClonePayload(_capabilitiesPayload)
-                },
-                []);
+                });
 
-            await _gattServer.RegisterGattApplication([_service], []).ConfigureAwait(false);
+            _gattApplication.AddObject(_service);
+            _gattApplication.AddObject(_currentStateCharacteristic);
+            _gattApplication.AddObject(_errorStateCharacteristic);
+            _gattApplication.AddObject(_rpcCommandCharacteristic);
+            _gattApplication.AddObject(_rpcResultCharacteristic);
+            _gattApplication.AddObject(_capabilitiesCharacteristic);
 
-            _advertisement = _gattServer.CreateAdvertisement(new LEAdvertisement1Properties
-            {
-                Type = "peripheral",
-                LocalName = LinuxOptions.DeviceName,
-                Discoverable = LinuxOptions.IsDiscoverable,
-                IncludeTxPower = LinuxOptions.IncludeTxPower,
-                ServiceUUIDs = [Options.ServiceUuid.ToString()]
-            });
+            _advertisement = new BlueZAdvertisement(
+                new ObjectPath($"{baseObjectPath}/advertisement0"),
+                new LEAdvertisementProperties
+                {
+                    Type = "peripheral",
+                    LocalName = LinuxOptions.DeviceName,
+                    Discoverable = LinuxOptions.IsDiscoverable,
+                    IncludeTxPower = LinuxOptions.IncludeTxPower,
+                    ServiceUUIDs = [Options.ServiceUuid.ToString()]
+                });
 
-            await _gattServer.RegisterAdvertisement(_advertisement, []).ConfigureAwait(false);
+            _registeredObjects =
+            [
+                _gattApplication,
+                _service,
+                _currentStateCharacteristic,
+                _errorStateCharacteristic,
+                _rpcCommandCharacteristic,
+                _rpcResultCharacteristic,
+                _capabilitiesCharacteristic,
+                _advertisement
+            ];
+
+            await _connection.RegisterObjectsAsync(_registeredObjects).ConfigureAwait(false);
+            await _gattManager.RegisterApplicationAsync(_gattApplication.ObjectPath, EmptyOptions).ConfigureAwait(false);
+            await _advertisingManager.RegisterAdvertisementAsync(_advertisement.ObjectPath, EmptyOptions).ConfigureAwait(false);
         }
         finally
         {
@@ -184,46 +224,57 @@ public sealed class LinuxImprovServer : ImprovTransportServer
     {
         if (_rpcCommandCharacteristic is not null)
         {
-            _rpcCommandCharacteristic.WriteValueEvent -= OnRpcCommandWriteAsync;
+            _rpcCommandCharacteristic.WriteRequested -= OnRpcCommandWriteAsync;
         }
 
-        if (_gattServer is not null)
+        if (_advertisingManager is not null && _advertisement is not null)
         {
             try
             {
-                await _gattServer.UnregisterAdvertisement().ConfigureAwait(false);
+                await _advertisingManager.UnregisterAdvertisementAsync(_advertisement.ObjectPath).ConfigureAwait(false);
             }
             catch
             {
             }
-
-            try
-            {
-                await _gattServer.UnregisterGattApplication().ConfigureAwait(false);
-            }
-            catch
-            {
-            }
-
-            _gattServer.Dispose();
         }
 
-        _advertisement?.Dispose();
+        if (_gattManager is not null && _gattApplication is not null)
+        {
+            try
+            {
+                await _gattManager.UnregisterApplicationAsync(_gattApplication.ObjectPath).ConfigureAwait(false);
+            }
+            catch
+            {
+            }
+        }
+
+        if (_connection is not null && _registeredObjects is not null)
+        {
+            _connection.UnregisterObjects(_registeredObjects);
+        }
+
+        _connection?.Dispose();
+
         _advertisement = null;
         _adapter = null;
+        _advertisingManager = null;
         _capabilitiesCharacteristic = null;
+        _connection = null;
         _currentStateCharacteristic = null;
         _errorStateCharacteristic = null;
-        _gattServer = null;
+        _gattApplication = null;
+        _gattManager = null;
         _rpcCommandCharacteristic = null;
         _rpcResultCharacteristic = null;
+        _registeredObjects = null;
         _service = null;
     }
 
-    private async Task OnRpcCommandWriteAsync(GattCharacteristicServer sender, GattCharacteristicServerValueEventArgs e)
+    private Task OnRpcCommandWriteAsync(byte[] value)
     {
-        WriteRpcCommand(ClonePayload(e.Value));
-        await sender.SetAsync("Value", Array.Empty<byte>()).ConfigureAwait(false);
+        WriteRpcCommand(ClonePayload(value));
+        return Task.CompletedTask;
     }
 
     private void OnCurrentStateChanged(object? sender, ImprovCharacteristicChangedEventArgs e)
@@ -252,20 +303,22 @@ public sealed class LinuxImprovServer : ImprovTransportServer
         await UpdateCharacteristicValueAsync(_rpcResultCharacteristic, _rpcResultPayload).ConfigureAwait(false);
     }
 
-    private async Task UpdateCharacteristicValueAsync(GattCharacteristicServer? characteristic, byte[] value)
+    private Task UpdateCharacteristicValueAsync(BlueZGattCharacteristic? characteristic, byte[] value)
     {
         if (characteristic is null)
         {
-            return;
+            return Task.CompletedTask;
         }
 
         try
         {
-            await characteristic.SetAsync("Value", ClonePayload(value)).ConfigureAwait(false);
+            characteristic.SetValue(ClonePayload(value));
         }
         catch
         {
         }
+
+        return Task.CompletedTask;
     }
 
     private void RefreshCachedPayloads()
@@ -274,6 +327,15 @@ public sealed class LinuxImprovServer : ImprovTransportServer
         _errorStatePayload = ReadErrorState();
         _capabilitiesPayload = ReadCapabilities();
         _rpcResultPayload = ReadRpcResult();
+    }
+
+    private static string BuildBaseObjectPath(string adapterName)
+        => $"/org/sangyuxiaowu/improvwifi/{SanitizeObjectPathSegment(adapterName, "hci0")}";
+
+    private static string SanitizeObjectPathSegment(string value, string fallback)
+    {
+        var sanitized = new string(value.Select(ch => char.IsLetterOrDigit(ch) ? ch : '_').ToArray());
+        return string.IsNullOrWhiteSpace(sanitized) ? fallback : sanitized;
     }
 
     private static byte[] ClonePayload(byte[] payload) => payload.Length == 0 ? Array.Empty<byte>() : (byte[])payload.Clone();

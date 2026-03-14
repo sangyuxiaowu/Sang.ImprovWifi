@@ -178,9 +178,9 @@ dotnet run --project ImprovWifi.Demo.Linux/ImprovWifi.Demo.Linux.csproj -f net8.
 - 可通过 `bluetoothctl` 看到目标适配器，例如 `hci0`
 - 当前用户具备访问蓝牙相关服务的权限
 
-当前 `Linux` 传输层使用的包：
+当前 `Linux` 传输层采用原生 `BlueZ D-Bus` 实现，底层使用：
 
-- `Linux.Bluetooth` `6.0.0-pre2`
+- `Tmds.DBus`
 
 运行流程与 `Windows` 版一致：
 
