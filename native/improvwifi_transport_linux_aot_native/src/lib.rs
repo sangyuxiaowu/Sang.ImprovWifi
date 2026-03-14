@@ -1,14 +1,20 @@
 use std::ffi::c_void;
 use std::collections::HashMap;
 use std::slice;
+use std::sync::{Arc, Mutex};
 use zbus::blocking::{Connection, Proxy};
-use zbus::zvariant::{ObjectPath, OwnedValue};
+use zbus::zvariant::{ObjectPath, OwnedObjectPath, OwnedValue, Value};
 
 const IMPROV_STATE_AUTHORIZATION_REQUIRED: u8 = 1;
 const IMPROV_STATE_AUTHORIZED: u8 = 2;
 const IMPROV_STATE_PROVISIONED: u8 = 4;
 const IMPROV_ERROR_NO_ERROR: u8 = 0;
 const IMPROV_SERVICE_UUID: &str = "00467768-6228-2272-4663-277478268000";
+const CURRENT_STATE_UUID: &str = "00467768-6228-2272-4663-277478268001";
+const ERROR_STATE_UUID: &str = "00467768-6228-2272-4663-277478268002";
+const RPC_COMMAND_UUID: &str = "00467768-6228-2272-4663-277478268003";
+const RPC_RESULT_UUID: &str = "00467768-6228-2272-4663-277478268004";
+const CAPABILITIES_UUID: &str = "00467768-6228-2272-4663-277478268005";
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -60,7 +66,51 @@ impl Default for NativeConfig {
 struct BluezRuntime {
     connection: Connection,
     adapter_path: String,
+    application_path: String,
+    service_path: String,
+    characteristic_paths: Vec<String>,
     advertisement_path: String,
+    current_state: Arc<Mutex<GattCharacteristicState>>,
+    error_state: Arc<Mutex<GattCharacteristicState>>,
+    rpc_result: Arc<Mutex<GattCharacteristicState>>,
+    capabilities: Arc<Mutex<GattCharacteristicState>>,
+}
+
+#[derive(Clone, Copy)]
+struct CallbackContext {
+    callbacks: ImprovCallbackTable,
+    user_data: *mut c_void,
+}
+
+unsafe impl Send for CallbackContext {}
+unsafe impl Sync for CallbackContext {}
+
+#[derive(Clone)]
+struct GattCharacteristicState {
+    uuid: String,
+    service_path: OwnedObjectPath,
+    flags: Vec<String>,
+    value: Vec<u8>,
+    notifying: bool,
+}
+
+#[derive(Clone)]
+struct GattService {
+    uuid: String,
+}
+
+#[derive(Clone)]
+struct GattCharacteristic {
+    state: Arc<Mutex<GattCharacteristicState>>,
+    callback_context: Option<CallbackContext>,
+    is_rpc_command: bool,
+}
+
+#[derive(Clone)]
+struct GattApplication {
+    service_path: OwnedObjectPath,
+    service_uuid: String,
+    characteristics: Vec<(OwnedObjectPath, Arc<Mutex<GattCharacteristicState>>)>,
 }
 
 impl Default for ImprovServerHandle {
@@ -145,7 +195,7 @@ pub extern "C" fn improv_server_start(handle: *mut ImprovServerHandle) -> i32 {
         return 0;
     }
 
-    match BluezRuntime::start(&state.config) {
+    match BluezRuntime::start(&state.config, state.callbacks, state.user_data) {
         Ok(runtime) => state.bluez = Some(runtime),
         Err(code) => return code,
     }
@@ -188,6 +238,10 @@ pub extern "C" fn improv_server_set_authorized(handle: *mut ImprovServerHandle, 
     }
 
     state.authorized = authorized;
+    if let Some(runtime) = state.bluez.as_ref() {
+        runtime.set_error_value(vec![IMPROV_ERROR_NO_ERROR]);
+        runtime.set_current_state_value(vec![if authorized { IMPROV_STATE_AUTHORIZED } else { IMPROV_STATE_AUTHORIZATION_REQUIRED }]);
+    }
     fire_error_changed(state, IMPROV_ERROR_NO_ERROR);
 
     if authorized {
@@ -225,6 +279,11 @@ pub extern "C" fn improv_server_complete_provisioning(
     };
 
     let rpc_payload = build_rpc_result_payload(url_bytes);
+    if let Some(runtime) = state.bluez.as_ref() {
+        runtime.set_error_value(vec![IMPROV_ERROR_NO_ERROR]);
+        runtime.set_current_state_value(vec![IMPROV_STATE_PROVISIONED]);
+        runtime.set_rpc_result_value(rpc_payload.clone());
+    }
     fire_error_changed(state, IMPROV_ERROR_NO_ERROR);
     fire_state_changed(state, IMPROV_STATE_PROVISIONED);
     fire_rpc_result_ready(state, &rpc_payload);
@@ -243,6 +302,10 @@ pub extern "C" fn improv_server_fail_provisioning(handle: *mut ImprovServerHandl
         return -2;
     }
 
+    if let Some(runtime) = state.bluez.as_ref() {
+        runtime.set_error_value(vec![error_code]);
+        runtime.set_current_state_value(vec![IMPROV_STATE_AUTHORIZED]);
+    }
     fire_error_changed(state, error_code);
     fire_state_changed(state, IMPROV_STATE_AUTHORIZED);
     0
@@ -284,13 +347,114 @@ fn fire_rpc_result_ready(state: &ImprovServerHandle, payload: &[u8]) {
 }
 
 impl BluezRuntime {
-    fn start(config: &NativeConfig) -> Result<Self, i32> {
+    fn start(config: &NativeConfig, callbacks: ImprovCallbackTable, user_data: *mut c_void) -> Result<Self, i32> {
         let connection = Connection::system().map_err(|_| -10)?;
         let adapter_path = format!("/org/bluez/{}", sanitize_object_path_segment(&config.adapter_name, "hci0"));
-        let advertisement_path = format!(
-            "/org/sangyuxiaowu/improvwifi/{}/advertisement0",
+        let base_object_path = format!(
+            "/org/sangyuxiaowu/improvwifi/{}",
             sanitize_object_path_segment(&config.adapter_name, "hci0")
         );
+        let application_path = format!("{}/app", base_object_path);
+        let service_path = format!("{}/service0", application_path);
+        let characteristic_paths = vec![
+            format!("{}/char0", service_path),
+            format!("{}/char1", service_path),
+            format!("{}/char2", service_path),
+            format!("{}/char3", service_path),
+            format!("{}/char4", service_path),
+        ];
+        let advertisement_path = format!(
+            "{}/advertisement0",
+            base_object_path
+        );
+
+        let service_path_obj = OwnedObjectPath::try_from(service_path.as_str()).map_err(|_| -16)?;
+        let app_path_obj = ObjectPath::try_from(application_path.as_str()).map_err(|_| -17)?;
+        let ad_path_obj = ObjectPath::try_from(advertisement_path.as_str()).map_err(|_| -18)?;
+
+        let callback_context = CallbackContext { callbacks, user_data };
+
+        let current_state = Arc::new(Mutex::new(GattCharacteristicState {
+            uuid: CURRENT_STATE_UUID.to_string(),
+            service_path: service_path_obj.clone(),
+            flags: vec!["read".to_string(), "notify".to_string()],
+            value: vec![IMPROV_STATE_AUTHORIZATION_REQUIRED],
+            notifying: false,
+        }));
+        let error_state = Arc::new(Mutex::new(GattCharacteristicState {
+            uuid: ERROR_STATE_UUID.to_string(),
+            service_path: service_path_obj.clone(),
+            flags: vec!["read".to_string(), "notify".to_string()],
+            value: vec![IMPROV_ERROR_NO_ERROR],
+            notifying: false,
+        }));
+        let rpc_command = Arc::new(Mutex::new(GattCharacteristicState {
+            uuid: RPC_COMMAND_UUID.to_string(),
+            service_path: service_path_obj.clone(),
+            flags: vec!["write".to_string(), "write-without-response".to_string()],
+            value: Vec::new(),
+            notifying: false,
+        }));
+        let rpc_result = Arc::new(Mutex::new(GattCharacteristicState {
+            uuid: RPC_RESULT_UUID.to_string(),
+            service_path: service_path_obj.clone(),
+            flags: vec!["read".to_string(), "notify".to_string()],
+            value: Vec::new(),
+            notifying: false,
+        }));
+        let capabilities = Arc::new(Mutex::new(GattCharacteristicState {
+            uuid: CAPABILITIES_UUID.to_string(),
+            service_path: service_path_obj.clone(),
+            flags: vec!["read".to_string()],
+            value: vec![0x01],
+            notifying: false,
+        }));
+
+        let char0_path_obj = OwnedObjectPath::try_from(characteristic_paths[0].as_str()).map_err(|_| -19)?;
+        let char1_path_obj = OwnedObjectPath::try_from(characteristic_paths[1].as_str()).map_err(|_| -19)?;
+        let char2_path_obj = OwnedObjectPath::try_from(characteristic_paths[2].as_str()).map_err(|_| -19)?;
+        let char3_path_obj = OwnedObjectPath::try_from(characteristic_paths[3].as_str()).map_err(|_| -19)?;
+        let char4_path_obj = OwnedObjectPath::try_from(characteristic_paths[4].as_str()).map_err(|_| -19)?;
+
+        let app_object = GattApplication {
+            service_path: service_path_obj.clone(),
+            service_uuid: IMPROV_SERVICE_UUID.to_string(),
+            characteristics: vec![
+                (char0_path_obj, current_state.clone()),
+                (char1_path_obj, error_state.clone()),
+                (char2_path_obj, rpc_command.clone()),
+                (char3_path_obj, rpc_result.clone()),
+                (char4_path_obj, capabilities.clone()),
+            ],
+        };
+        let service_object = GattService {
+            uuid: IMPROV_SERVICE_UUID.to_string(),
+        };
+        let current_state_object = GattCharacteristic {
+            state: current_state.clone(),
+            callback_context: None,
+            is_rpc_command: false,
+        };
+        let error_state_object = GattCharacteristic {
+            state: error_state.clone(),
+            callback_context: None,
+            is_rpc_command: false,
+        };
+        let rpc_command_object = GattCharacteristic {
+            state: rpc_command.clone(),
+            callback_context: Some(callback_context),
+            is_rpc_command: true,
+        };
+        let rpc_result_object = GattCharacteristic {
+            state: rpc_result.clone(),
+            callback_context: None,
+            is_rpc_command: false,
+        };
+        let capabilities_object = GattCharacteristic {
+            state: capabilities.clone(),
+            callback_context: None,
+            is_rpc_command: false,
+        };
 
         {
             let adapter_proxy =
@@ -315,10 +479,40 @@ impl BluezRuntime {
             includes,
         };
 
-        connection
-            .object_server()
-            .at(advertisement_path.as_str(), advertisement)
-            .map_err(|_| -12)?;
+        {
+            let object_server = connection.object_server();
+            object_server.at(application_path.as_str(), app_object).map_err(|_| -12)?;
+            object_server.at(service_path.as_str(), service_object).map_err(|_| -12)?;
+            object_server
+                .at(characteristic_paths[0].as_str(), current_state_object)
+                .map_err(|_| -12)?;
+            object_server
+                .at(characteristic_paths[1].as_str(), error_state_object)
+                .map_err(|_| -12)?;
+            object_server
+                .at(characteristic_paths[2].as_str(), rpc_command_object)
+                .map_err(|_| -12)?;
+            object_server
+                .at(characteristic_paths[3].as_str(), rpc_result_object)
+                .map_err(|_| -12)?;
+            object_server
+                .at(characteristic_paths[4].as_str(), capabilities_object)
+                .map_err(|_| -12)?;
+            object_server.at(advertisement_path.as_str(), advertisement).map_err(|_| -12)?;
+        }
+
+        {
+            let gatt_proxy = Proxy::new(&connection, "org.bluez", adapter_path.as_str(), "org.bluez.GattManager1")
+                .map_err(|_| -13)?;
+            let gatt_options: HashMap<String, OwnedValue> = HashMap::new();
+
+            // Best effort: clear stale registration from previous unclean exits.
+            let _ = gatt_proxy.call::<_, _, ()>("UnregisterApplication", &(app_path_obj.clone(),));
+
+            gatt_proxy
+                .call::<_, _, ()>("RegisterApplication", &(app_path_obj.clone(), gatt_options))
+                .map_err(|_| -14)?;
+        }
 
         {
             let manager_proxy = Proxy::new(
@@ -327,26 +521,61 @@ impl BluezRuntime {
                 adapter_path.as_str(),
                 "org.bluez.LEAdvertisingManager1",
             )
-            .map_err(|_| -13)?;
+            .map_err(|_| -15)?;
             let options: HashMap<String, OwnedValue> = HashMap::new();
-            let ad_path = ObjectPath::try_from(advertisement_path.as_str()).map_err(|_| -14)?;
 
             // Best effort: clear stale registration from previous unclean exits.
-            let _ = manager_proxy.call::<_, _, ()>("UnregisterAdvertisement", &(ad_path.clone(),));
+            let _ = manager_proxy.call::<_, _, ()>("UnregisterAdvertisement", &(ad_path_obj.clone(),));
 
             manager_proxy
-                .call::<_, _, ()>("RegisterAdvertisement", &(ad_path, options))
+                .call::<_, _, ()>("RegisterAdvertisement", &(ad_path_obj, options))
                 .map_err(|_| -15)?;
         }
 
         Ok(Self {
             connection,
             adapter_path,
+            application_path,
+            service_path,
+            characteristic_paths,
             advertisement_path,
+            current_state,
+            error_state,
+            rpc_result,
+            capabilities,
         })
     }
 
+    fn set_current_state_value(&self, value: Vec<u8>) {
+        if let Ok(mut state) = self.current_state.lock() {
+            state.value = value;
+        }
+    }
+
+    fn set_error_value(&self, value: Vec<u8>) {
+        if let Ok(mut state) = self.error_state.lock() {
+            state.value = value;
+        }
+    }
+
+    fn set_rpc_result_value(&self, value: Vec<u8>) {
+        if let Ok(mut state) = self.rpc_result.lock() {
+            state.value = value;
+        }
+    }
+
     fn stop(self) {
+        if let Ok(gatt_proxy) = Proxy::new(
+            &self.connection,
+            "org.bluez",
+            self.adapter_path.as_str(),
+            "org.bluez.GattManager1",
+        ) {
+            if let Ok(app_path) = ObjectPath::try_from(self.application_path.as_str()) {
+                let _ = gatt_proxy.call::<_, _, ()>("UnregisterApplication", &(app_path,));
+            }
+        }
+
         if let Ok(manager_proxy) = Proxy::new(
             &self.connection,
             "org.bluez",
@@ -358,11 +587,194 @@ impl BluezRuntime {
             }
         }
 
+        for characteristic_path in self.characteristic_paths {
+            let _ = self
+                .connection
+                .object_server()
+                .remove::<GattCharacteristic, _>(characteristic_path.as_str());
+        }
+        let _ = self
+            .connection
+            .object_server()
+            .remove::<GattService, _>(self.service_path.as_str());
+        let _ = self
+            .connection
+            .object_server()
+            .remove::<GattApplication, _>(self.application_path.as_str());
         let _ = self
             .connection
             .object_server()
             .remove::<Advertisement, _>(self.advertisement_path.as_str());
     }
+}
+
+#[zbus::interface(name = "org.freedesktop.DBus.ObjectManager")]
+impl GattApplication {
+    fn get_managed_objects(&self) -> HashMap<OwnedObjectPath, HashMap<String, HashMap<String, Value<'static>>>> {
+        let mut map = HashMap::new();
+
+        let mut service_props = HashMap::new();
+        service_props.insert("UUID".to_string(), Value::from(self.service_uuid.clone()));
+        service_props.insert("Primary".to_string(), Value::from(true));
+        let mut service_ifaces = HashMap::new();
+        service_ifaces.insert("org.bluez.GattService1".to_string(), service_props);
+        map.insert(self.service_path.clone(), service_ifaces);
+
+        for (path, state) in &self.characteristics {
+            if let Ok(locked) = state.lock() {
+                let mut props = HashMap::new();
+                props.insert("UUID".to_string(), Value::from(locked.uuid.clone()));
+                props.insert("Service".to_string(), Value::from(locked.service_path.clone()));
+                props.insert("Flags".to_string(), Value::from(locked.flags.clone()));
+                props.insert("Value".to_string(), Value::from(locked.value.clone()));
+                props.insert("Notifying".to_string(), Value::from(locked.notifying));
+
+                let mut ifaces = HashMap::new();
+                ifaces.insert("org.bluez.GattCharacteristic1".to_string(), props);
+                map.insert(path.clone(), ifaces);
+            }
+        }
+
+        map
+    }
+}
+
+#[zbus::interface(name = "org.bluez.GattService1")]
+impl GattService {
+    #[zbus(property, name = "UUID")]
+    fn uuid(&self) -> &str {
+        self.uuid.as_str()
+    }
+
+    #[zbus(property, name = "Primary")]
+    fn primary(&self) -> bool {
+        true
+    }
+}
+
+#[zbus::interface(name = "org.bluez.GattCharacteristic1")]
+impl GattCharacteristic {
+    fn read_value(&self, _options: HashMap<String, OwnedValue>) -> Vec<u8> {
+        self.state.lock().map(|state| state.value.clone()).unwrap_or_default()
+    }
+
+    fn write_value(&self, value: Vec<u8>, _options: HashMap<String, OwnedValue>) {
+        if let Ok(mut state) = self.state.lock() {
+            state.value = value.clone();
+        }
+
+        if self.is_rpc_command {
+            if let Some(context) = self.callback_context {
+                dispatch_rpc_callbacks(context, value.as_slice());
+            }
+        }
+    }
+
+    fn start_notify(&self) {
+        if let Ok(mut state) = self.state.lock() {
+            state.notifying = true;
+        }
+    }
+
+    fn stop_notify(&self) {
+        if let Ok(mut state) = self.state.lock() {
+            state.notifying = false;
+        }
+    }
+
+    #[zbus(property, name = "UUID")]
+    fn uuid(&self) -> String {
+        self.state
+            .lock()
+            .map(|state| state.uuid.clone())
+            .unwrap_or_else(|_| CURRENT_STATE_UUID.to_string())
+    }
+
+    #[zbus(property, name = "Service")]
+    fn service(&self) -> OwnedObjectPath {
+        self.state
+            .lock()
+            .map(|state| state.service_path.clone())
+            .unwrap_or_else(|_| OwnedObjectPath::try_from("/org/bluez/hci0").expect("valid path"))
+    }
+
+    #[zbus(property, name = "Flags")]
+    fn flags(&self) -> Vec<String> {
+        self.state.lock().map(|state| state.flags.clone()).unwrap_or_default()
+    }
+
+    #[zbus(property, name = "Value")]
+    fn value(&self) -> Vec<u8> {
+        self.state.lock().map(|state| state.value.clone()).unwrap_or_default()
+    }
+
+    #[zbus(property, name = "Notifying")]
+    fn notifying(&self) -> bool {
+        self.state.lock().map(|state| state.notifying).unwrap_or(false)
+    }
+}
+
+fn dispatch_rpc_callbacks(context: CallbackContext, packet: &[u8]) {
+    if packet.len() < 2 {
+        return;
+    }
+
+    let command = packet[0];
+    let data_length = packet[1] as usize;
+    if packet.len() != data_length + 2 && packet.len() != data_length + 3 {
+        return;
+    }
+
+    let payload_end = 2 + data_length;
+    if payload_end > packet.len() {
+        return;
+    }
+
+    let payload = &packet[2..payload_end];
+
+    match command {
+        0x02 => {
+            if let Some(callback) = context.callbacks.on_identify_requested {
+                callback(context.user_data);
+            }
+        }
+        0x01 => {
+            if let Some(callback) = context.callbacks.on_provisioning_requested {
+                if let Some((ssid, password)) = parse_wifi_payload(payload) {
+                    callback(
+                        context.user_data,
+                        ssid.as_ptr(),
+                        ssid.len(),
+                        password.as_ptr(),
+                        password.len(),
+                    );
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn parse_wifi_payload(payload: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
+    if payload.is_empty() {
+        return None;
+    }
+
+    let ssid_len = payload[0] as usize;
+    if payload.len() < 1 + ssid_len + 1 {
+        return None;
+    }
+
+    let ssid_start = 1;
+    let ssid_end = ssid_start + ssid_len;
+    let pwd_len = payload[ssid_end] as usize;
+    let pwd_start = ssid_end + 1;
+    let pwd_end = pwd_start + pwd_len;
+    if pwd_end != payload.len() {
+        return None;
+    }
+
+    Some((payload[ssid_start..ssid_end].to_vec(), payload[pwd_start..pwd_end].to_vec()))
 }
 
 struct Advertisement {
