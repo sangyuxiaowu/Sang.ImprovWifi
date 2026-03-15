@@ -549,19 +549,44 @@ impl BluezRuntime {
     fn set_current_state_value(&self, value: Vec<u8>) {
         if let Ok(mut state) = self.current_state.lock() {
             state.value = value;
+            self.emit_characteristic_value_changed(self.characteristic_paths[0].as_str(), state.value.as_slice());
         }
     }
 
     fn set_error_value(&self, value: Vec<u8>) {
         if let Ok(mut state) = self.error_state.lock() {
             state.value = value;
+            self.emit_characteristic_value_changed(self.characteristic_paths[1].as_str(), state.value.as_slice());
         }
     }
 
     fn set_rpc_result_value(&self, value: Vec<u8>) {
         if let Ok(mut state) = self.rpc_result.lock() {
             state.value = value;
+            self.emit_characteristic_value_changed(self.characteristic_paths[3].as_str(), state.value.as_slice());
         }
+    }
+
+    fn emit_characteristic_value_changed(&self, characteristic_path: &str, value: &[u8]) {
+        let Ok(path) = ObjectPath::try_from(characteristic_path) else {
+            return;
+        };
+
+        let mut changed_properties: HashMap<&str, Value<'static>> = HashMap::new();
+        changed_properties.insert("Value", Value::from(value.to_vec()));
+        let invalidated_properties: Vec<&str> = Vec::new();
+
+        let _ = self.connection.emit_signal(
+            None::<&str>,
+            path,
+            "org.freedesktop.DBus.Properties",
+            "PropertiesChanged",
+            &(
+                "org.bluez.GattCharacteristic1",
+                changed_properties,
+                invalidated_properties,
+            ),
+        );
     }
 
     fn stop(self) {
