@@ -2,6 +2,8 @@ use std::ffi::c_void;
 use std::collections::HashMap;
 use std::slice;
 use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use zbus::blocking::{Connection, Proxy};
 use zbus::zvariant::{ObjectPath, OwnedObjectPath, OwnedValue, Value};
 
@@ -354,7 +356,8 @@ impl BluezRuntime {
             "/org/sangyuxiaowu/improvwifi/{}",
             sanitize_object_path_segment(&config.adapter_name, "hci0")
         );
-        let application_path = format!("{}/app", base_object_path);
+        let unique_suffix = unique_suffix();
+        let application_path = format!("{}/app_{}", base_object_path, unique_suffix);
         let service_path = format!("{}/service0", application_path);
         let characteristic_paths = vec![
             format!("{}/char0", service_path),
@@ -465,18 +468,36 @@ impl BluezRuntime {
             let _ = adapter_proxy.set_property("Alias", &config.device_name.as_str());
         }
 
-        let mut service_uuids = vec![IMPROV_SERVICE_UUID.to_string()];
-        let includes = if config.include_tx_power {
-            vec!["tx-power".to_string()]
-        } else {
-            Vec::new()
-        };
+        let mut advertisement_attempts: Vec<(String, bool, bool, &'static str)> = Vec::new();
+        advertisement_attempts.push((
+            config.device_name.clone(),
+            config.include_tx_power,
+            config.discoverable,
+            "default",
+        ));
+        if config.include_tx_power {
+            advertisement_attempts.push((
+                config.device_name.clone(),
+                false,
+                config.discoverable,
+                "no-tx-power",
+            ));
+        }
 
-        let advertisement = Advertisement {
-            local_name: config.device_name.clone(),
-            discoverable: config.discoverable,
-            service_uuids: std::mem::take(&mut service_uuids),
-            includes,
+        let short_name: String = config.device_name.chars().take(8).collect();
+        if !short_name.is_empty() && short_name != config.device_name {
+            advertisement_attempts.push((short_name.clone(), false, config.discoverable, "short-name"));
+        }
+        if config.discoverable {
+            advertisement_attempts.push((short_name, false, false, "non-discoverable"));
+        }
+        advertisement_attempts.push((String::new(), false, false, "empty-name"));
+
+        let initial_advertisement = Advertisement {
+            local_name: advertisement_attempts[0].0.clone(),
+            discoverable: advertisement_attempts[0].2,
+            service_uuids: vec![IMPROV_SERVICE_UUID.to_string()],
+            include_tx_power: advertisement_attempts[0].1,
         };
 
         {
@@ -498,7 +519,9 @@ impl BluezRuntime {
             object_server
                 .at(characteristic_paths[4].as_str(), capabilities_object)
                 .map_err(|_| -12)?;
-            object_server.at(advertisement_path.as_str(), advertisement).map_err(|_| -12)?;
+            object_server
+                .at(advertisement_path.as_str(), initial_advertisement)
+                .map_err(|_| -12)?;
         }
 
         {
@@ -521,15 +544,97 @@ impl BluezRuntime {
                 adapter_path.as_str(),
                 "org.bluez.LEAdvertisingManager1",
             )
-            .map_err(|_| -15)?;
-            let options: HashMap<String, OwnedValue> = HashMap::new();
-
+            .map_err(|err| {
+                eprintln!("[improv-native] failed to create LEAdvertisingManager1 proxy: {err}");
+                -151
+            })?;
+            if let (Ok(active), Ok(supported)) = (
+                manager_proxy.get_property::<u8>("ActiveInstances"),
+                manager_proxy.get_property::<u8>("SupportedInstances"),
+            ) {
+                eprintln!(
+                    "[improv-native] LEAdvertisingManager1 ActiveInstances={active}, SupportedInstances={supported}"
+                );
+            }
             // Best effort: clear stale registration from previous unclean exits.
             let _ = manager_proxy.call::<_, _, ()>("UnregisterAdvertisement", &(ad_path_obj.clone(),));
 
-            manager_proxy
-                .call::<_, _, ()>("RegisterAdvertisement", &(ad_path_obj, options))
-                .map_err(|_| -15)?;
+            let mut registered = false;
+            for (index, (local_name, include_tx_power, discoverable, label)) in advertisement_attempts.iter().enumerate() {
+                if index > 0 {
+                    let _ = connection
+                        .object_server()
+                        .remove::<Advertisement, _>(advertisement_path.as_str());
+
+                    let fallback_advertisement = Advertisement {
+                        local_name: local_name.clone(),
+                        discoverable: *discoverable,
+                        service_uuids: vec![IMPROV_SERVICE_UUID.to_string()],
+                        include_tx_power: *include_tx_power,
+                    };
+                    connection
+                        .object_server()
+                        .at(advertisement_path.as_str(), fallback_advertisement)
+                        .map_err(|_| -12)?;
+                }
+
+                let options: HashMap<String, OwnedValue> = HashMap::new();
+                match manager_proxy.call::<_, _, ()>("RegisterAdvertisement", &(ad_path_obj.clone(), options)) {
+                    Ok(()) => {
+                        if index > 0 {
+                            eprintln!(
+                                "[improv-native] RegisterAdvertisement succeeded with fallback={label}, local_name='{}', discoverable={}, include_tx_power={}",
+                                local_name,
+                                discoverable,
+                                include_tx_power
+                            );
+                        }
+                        registered = true;
+                        break;
+                    }
+                    Err(err) => {
+                        eprintln!(
+                            "[improv-native] RegisterAdvertisement attempt '{label}' failed: {err}"
+                        );
+                        let _ = manager_proxy.call::<_, _, ()>("UnregisterAdvertisement", &(ad_path_obj.clone(),));
+                        if index + 1 == advertisement_attempts.len() {
+                            // Retry once to mitigate transient org.bluez.Error.InProgress/Busy states.
+                            thread::sleep(Duration::from_millis(150));
+                            let retry_options: HashMap<String, OwnedValue> = HashMap::new();
+                            match manager_proxy
+                                .call::<_, _, ()>("RegisterAdvertisement", &(ad_path_obj.clone(), retry_options))
+                            {
+                                Ok(()) => {
+                                    registered = true;
+                                }
+                                Err(retry_err) => {
+                                    eprintln!("[improv-native] RegisterAdvertisement final retry failed: {retry_err}");
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if !registered {
+                eprintln!("[improv-native] all advertisement attempts failed; trying adapter power-cycle recovery");
+                if power_cycle_adapter(&connection, adapter_path.as_str()) {
+                    let _ = manager_proxy.call::<_, _, ()>("UnregisterAdvertisement", &(ad_path_obj.clone(),));
+                    thread::sleep(Duration::from_millis(250));
+                    let recovery_options: HashMap<String, OwnedValue> = HashMap::new();
+                    if manager_proxy
+                        .call::<_, _, ()>("RegisterAdvertisement", &(ad_path_obj.clone(), recovery_options))
+                        .is_ok()
+                    {
+                        eprintln!("[improv-native] RegisterAdvertisement succeeded after adapter power-cycle recovery");
+                        registered = true;
+                    }
+                }
+            }
+
+            if !registered {
+                return Err(-153);
+            }
         }
 
         Ok(Self {
@@ -631,6 +736,33 @@ impl BluezRuntime {
             .object_server()
             .remove::<Advertisement, _>(self.advertisement_path.as_str());
     }
+}
+
+fn unique_suffix() -> String {
+    let timestamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_else(|_| Duration::from_millis(0))
+        .as_millis();
+    format!("{:x}", timestamp)
+}
+
+fn power_cycle_adapter(connection: &Connection, adapter_path: &str) -> bool {
+    let Ok(adapter_proxy) = Proxy::new(connection, "org.bluez", adapter_path, "org.bluez.Adapter1") else {
+        eprintln!("[improv-native] adapter power-cycle: failed to create Adapter1 proxy");
+        return false;
+    };
+
+    let powered_off = adapter_proxy.set_property("Powered", &false).is_ok();
+    thread::sleep(Duration::from_millis(250));
+    let powered_on = adapter_proxy.set_property("Powered", &true).is_ok();
+    thread::sleep(Duration::from_millis(350));
+
+    if !powered_off || !powered_on {
+        eprintln!("[improv-native] adapter power-cycle failed, off={powered_off}, on={powered_on}");
+        return false;
+    }
+
+    true
 }
 
 #[zbus::interface(name = "org.freedesktop.DBus.ObjectManager")]
@@ -806,7 +938,7 @@ struct Advertisement {
     local_name: String,
     discoverable: bool,
     service_uuids: Vec<String>,
-    includes: Vec<String>,
+    include_tx_power: bool,
 }
 
 #[zbus::interface(name = "org.bluez.LEAdvertisement1")]
@@ -833,9 +965,9 @@ impl Advertisement {
         self.discoverable
     }
 
-    #[zbus(property, name = "Includes")]
-    fn includes(&self) -> Vec<String> {
-        self.includes.clone()
+    #[zbus(property, name = "IncludeTxPower")]
+    fn include_tx_power(&self) -> bool {
+        self.include_tx_power
     }
 }
 

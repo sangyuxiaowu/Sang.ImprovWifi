@@ -293,7 +293,9 @@ public sealed class LinuxAotImprovServer : ImprovTransportServer, IDisposable
 
             if (ImprovPacketCodec.TryDecodeRpcResult(bytes, out var url))
             {
-                instance.CompleteProvisioning(url);
+                // Native callback should not call the new CompleteProvisioning overload,
+                // otherwise it re-enters native and forms a callback loop.
+                ((ImprovTransportServer)instance).CompleteProvisioning(url);
             }
         }
         catch

@@ -9,6 +9,7 @@
   <ItemListSubset>all</ItemListSubset>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="ImprovWifi.Transport.Linux.Aot" Version="0.1.0-preview.2" />
+    <!--<PackageReference Include="ImprovWifi.Transport.Linux.Aot" Version="0.1.0-preview.3" />-->
+    <ProjectReference Include="..\ImprovWifi.Transport.Linux.Aot\ImprovWifi.Transport.Linux.Aot.csproj" />
   </ItemGroup>
 </Project>
