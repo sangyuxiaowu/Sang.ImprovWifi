@@ -16,7 +16,7 @@ GCC_VER=$(ls /usr/lib/gcc-cross/arm-linux-gnueabihf/ | head -n 1)
 # 关键参数解释：
 # CppCompilerAndLinker: 使用 clang
 # SysRoot: 如果链接报错，可能需要指向 armhf 的库路径
-dotnet publish "$PROJECT_PATH" -c Release -r $TARGET_RID \
+dotnet publish "$PROJECT_PATH" --framework net10.0 -c Release -r $TARGET_RID \
     -p:PublishAot=true \
     -p:PublishTrimmed=true \
     -p:InvariantGlobalization=true \
