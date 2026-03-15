@@ -19,6 +19,10 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "解决方案项", "解决�
 		README.md = README.md
 	EndProjectSection
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "ImprovWifi.Transport.Linux.Aot", "ImprovWifi.Transport.Linux.Aot\ImprovWifi.Transport.Linux.Aot.csproj", "{5E97AC5A-FA6B-4802-A0CB-C9DB14245B1A}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "ImprovWifi.Demo.Linux.Aot", "ImprovWifi.Demo.Linux.Aot\ImprovWifi.Demo.Linux.Aot.csproj", "{6C141D13-6E6E-1E6B-EF29-15484268FC51}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -89,6 +93,30 @@ Global
 		{34D84266-EE13-4FB7-BDF1-A3F5D6CC66E1}.Release|x64.Build.0 = Release|Any CPU
 		{34D84266-EE13-4FB7-BDF1-A3F5D6CC66E1}.Release|x86.ActiveCfg = Release|Any CPU
 		{34D84266-EE13-4FB7-BDF1-A3F5D6CC66E1}.Release|x86.Build.0 = Release|Any CPU
+		{5E97AC5A-FA6B-4802-A0CB-C9DB14245B1A}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{5E97AC5A-FA6B-4802-A0CB-C9DB14245B1A}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{5E97AC5A-FA6B-4802-A0CB-C9DB14245B1A}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{5E97AC5A-FA6B-4802-A0CB-C9DB14245B1A}.Debug|x64.Build.0 = Debug|Any CPU
+		{5E97AC5A-FA6B-4802-A0CB-C9DB14245B1A}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{5E97AC5A-FA6B-4802-A0CB-C9DB14245B1A}.Debug|x86.Build.0 = Debug|Any CPU
+		{5E97AC5A-FA6B-4802-A0CB-C9DB14245B1A}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{5E97AC5A-FA6B-4802-A0CB-C9DB14245B1A}.Release|Any CPU.Build.0 = Release|Any CPU
+		{5E97AC5A-FA6B-4802-A0CB-C9DB14245B1A}.Release|x64.ActiveCfg = Release|Any CPU
+		{5E97AC5A-FA6B-4802-A0CB-C9DB14245B1A}.Release|x64.Build.0 = Release|Any CPU
+		{5E97AC5A-FA6B-4802-A0CB-C9DB14245B1A}.Release|x86.ActiveCfg = Release|Any CPU
+		{5E97AC5A-FA6B-4802-A0CB-C9DB14245B1A}.Release|x86.Build.0 = Release|Any CPU
+		{6C141D13-6E6E-1E6B-EF29-15484268FC51}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{6C141D13-6E6E-1E6B-EF29-15484268FC51}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{6C141D13-6E6E-1E6B-EF29-15484268FC51}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{6C141D13-6E6E-1E6B-EF29-15484268FC51}.Debug|x64.Build.0 = Debug|Any CPU
+		{6C141D13-6E6E-1E6B-EF29-15484268FC51}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{6C141D13-6E6E-1E6B-EF29-15484268FC51}.Debug|x86.Build.0 = Debug|Any CPU
+		{6C141D13-6E6E-1E6B-EF29-15484268FC51}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{6C141D13-6E6E-1E6B-EF29-15484268FC51}.Release|Any CPU.Build.0 = Release|Any CPU
+		{6C141D13-6E6E-1E6B-EF29-15484268FC51}.Release|x64.ActiveCfg = Release|Any CPU
+		{6C141D13-6E6E-1E6B-EF29-15484268FC51}.Release|x64.Build.0 = Release|Any CPU
+		{6C141D13-6E6E-1E6B-EF29-15484268FC51}.Release|x86.ActiveCfg = Release|Any CPU
+		{6C141D13-6E6E-1E6B-EF29-15484268FC51}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

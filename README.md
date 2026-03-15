@@ -202,6 +202,36 @@ dotnet run --project ImprovWifi.Demo.Linux/ImprovWifi.Demo.Linux.csproj -f net8.
 
 如果 `WSL2` 只能看到 `bluetoothd`，但无法真正完成外围设备广播或 `GATT Server` 注册，请优先检查宿主机蓝牙透传能力和 `WSL2` 对蓝牙外设模式的支持情况。
 
+## Linux AOT + Rust Native
+
+仓库 `ImprovWifi.Transport.Linux.Aot` 与 `native/improvwifi_transport_linux_aot_native`：
+
+- `ImprovWifi.Transport.Linux.Aot`
+  - 对外仍是标准 `.NET` API
+  - 通过 `LibraryImport` 调用 `Rust` 动态库
+- `native/improvwifi_transport_linux_aot_native`
+  - `Rust` `cdylib`
+  - 导出稳定 `C ABI` 句柄接口
+
+当前导出函数：
+
+- `improv_server_create`
+- `improv_server_destroy`
+- `improv_server_set_callbacks`
+- `improv_server_start`
+- `improv_server_stop`
+- `improv_server_set_authorized`
+- `improv_server_complete_provisioning`
+- `improv_server_fail_provisioning`
+
+在 `WSL2` 中执行构建与拷贝：
+
+```bash
+bash ./native/improvwifi_transport_linux_aot_native/build-wsl.sh
+```
+
+该脚本会编译三个 Rust target，并把 `.so` 自动复制到 `ImprovWifi.Transport.Linux.Aot/runtimes/<rid>/native/`。
+
 ## Demo 默认行为
 
 `Windows` 和 `Linux` 的 `Demo` 当前都采用最小实现：
@@ -230,6 +260,16 @@ dotnet run --project ImprovWifi.Demo.Linux/ImprovWifi.Demo.Linux.csproj -f net8.
 - 基于 `Improv Wi-Fi` 的主机侧服务集成
 - `Windows` 或 `Linux` 下的 BLE 配网实验项目
 - 将协议层挂接到你自己的 `GATT` 宿主实现中
+
+## 安全说明
+
+仓库中的 `Demo` 仅供测试和演示使用，**不建议直接在生产环境中使用**。
+
+设备识别请求是用于在多个设备时区分设备的，而不是发起认证或授权的。
+
+当前 `Demo` 中的自动授权逻辑仅适用于测试环境，生产环境中请务必根据实际需求设计合理的授权流程。
+
+一般需要在设备端主动按钮或以其他方式触发授权流程，确保配网过程是用户可控的，并且避免未授权的设备被连接。
 
 ## 其他
 

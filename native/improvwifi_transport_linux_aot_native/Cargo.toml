@@ -1,0 +1,20 @@
+[package]
+name = "improvwifi_transport_linux_aot_native"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Rust native backend for Sang.ImprovWifi Linux AOT transport"
+
+[lib]
+name = "improvwifi_transport_linux"
+crate-type = ["cdylib"]
+
+[dependencies]
+zbus = "4"
+
+[profile.release]
+lto = true
+codegen-units = 1
+opt-level = "s"
+panic = "abort"
+strip = true
